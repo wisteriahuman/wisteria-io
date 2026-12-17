@@ -1,5 +1,7 @@
 ---
+import type { MarkdownHeading } from 'astro';
 import AskAI from '../components/AskAI.astro';
+import BlogToc from '../components/BlogToc.astro';
 import BuildNote from '../components/BuildNote.astro';
 import PageHead from '../components/PageHead.astro';
 import { profile } from '../data/profile';
@@ -16,9 +18,11 @@ interface Props {
   slug: string;
   no: number;
   file: string;
+  headings: MarkdownHeading[];
 }
 
-const { title, description, pubDate, tags, slug, no, file } = Astro.props;
+const { title, description, pubDate, tags, slug, no, file, headings } = Astro.props;
+const showToc = headings.filter(h => h.depth === 2).length >= 3;
 
 const formattedDate = pubDate.toLocaleDateString('ja-JP', {
   year: 'numeric',
@@ -44,7 +48,8 @@ const formattedDate = pubDate.toLocaleDateString('ja-JP', {
     author: person,
   }}
 >
-  <main class="pad">
+  <main class:list={['pad', { 'with-toc': showToc }]}>
+    {showToc && <BlogToc headings={headings} />}
     <article class="page page-plain" style={`--torn: ${tornEdge(200 + no)}`}>
       <PageHead no={no} date={noteDate(pubDate)} />
       <p class="mt-7"><a href="/blog/" class="text-pen underline underline-offset-4">記事一覧に戻る</a></p>
@@ -66,6 +71,45 @@ const formattedDate = pubDate.toLocaleDateString('ja-JP', {
 
 <style is:global>
   @reference "../styles/global.css";
+
+  .with-toc {
+    padding-top: 0;
+  }
+
+  .with-toc > article {
+    margin-top: 2.625rem;
+  }
+
+  .with-toc article :is(h2, h3, a, button, summary) {
+    scroll-margin-top: calc(3 * var(--line));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html:has(.with-toc) {
+      scroll-behavior: auto;
+    }
+  }
+
+  /* ノートを中央に置き、右の余白が狭いときだけ左に寄せる */
+  @media (min-width: 68rem) {
+    .with-toc {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 46rem minmax(15.5rem, 1fr);
+      align-items: start;
+      padding: 4.375rem 1.5rem 3.5rem;
+    }
+
+    .with-toc > article {
+      grid-area: 1 / 2;
+      width: 100%;
+      min-width: 0;
+      margin-top: 0;
+    }
+
+    .with-toc article :is(h2, h3, a, button, summary) {
+      scroll-margin-top: 2.625rem;
+    }
+  }
 
   /* 記事の本文も罫線に乗せる。縦の寸法はすべて行の高さ（28px）の倍数にする */
   .blog-content {
@@ -132,7 +176,7 @@ const formattedDate = pubDate.toLocaleDateString('ja-JP', {
 
   .blog-content blockquote {
     @apply pl-4 text-ink-muted;
-    box-shadow: inset 2px 0 0 var(--color-margin);
+    box-shadow: inset 2px 0 0 var(--color-pen);
   }
 
   .blog-content hr {
@@ -164,5 +208,18 @@ const formattedDate = pubDate.toLocaleDateString('ja-JP', {
 
   .blog-content .mermaid svg {
     @apply h-auto;
+  }
+
+  /* 画像と動画は切り取らず、次の行が罫線からずれないよう余白で高さをそろえる */
+  .blog-content :is(img, video)[width][height] {
+    display: block;
+    width: 100%;
+    height: round(up, 100cqw * attr(height type(<number>)) / attr(width type(<number>)), var(--line));
+    object-fit: contain;
+  }
+
+  .blog-content iframe[height] {
+    display: block;
+    height: round(up, attr(height px), var(--line));
   }
 </style>

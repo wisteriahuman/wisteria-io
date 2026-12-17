@@ -2,6 +2,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pipeline } = require('node:stream');
 
 const MIME = {
   '.html': 'text/html',
@@ -17,6 +18,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
   '.ttf': 'font/ttf',
@@ -24,6 +26,29 @@ const MIME = {
 
 const CANONICAL_ORIGIN = 'https://wisteria-io.com';
 const DISALLOW_ALL = 'User-agent: *\nDisallow: /\n';
+
+// 動画のシークでブラウザが指定する単一範囲だけを扱う。複数範囲などは通常の全体応答に戻す。
+function sendVideo(req, res, file, size) {
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Type', MIME['.mp4']);
+  const range = req.method === 'GET' && !req.headers['if-range'] && /^bytes=(\d*)-(\d*)$/i.exec(req.headers.range);
+  let start = 0;
+  let end = size - 1;
+  if (range && (range[1] || range[2])) {
+    start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    if (range[1] && range[2]) end = Math.min(end, Number(range[2]));
+    if (start > end) {
+      res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+      res.end();
+      return;
+    }
+    res.statusCode = 206;
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+  }
+  res.setHeader('Content-Length', end - start + 1);
+  if (req.method === 'HEAD' || !size) return res.end();
+  pipeline(fs.createReadStream(file, { start, end }), res, () => {});
+}
 
 function createServer({ dist, noindex }) {
   const root = path.resolve(dist);
@@ -55,7 +80,7 @@ function createServer({ dist, noindex }) {
     // 転送先は固定の origin とエンコードしたパスから作る。Host を転送先へ流用しない。
     const requestedPath = urlPath;
     const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-    const sendFile = (file, data) => {
+    const sendFile = (file, respond) => {
       const isHtml = path.extname(file) === '.html';
       let canonicalPath = requestedPath;
       if (isHtml && path.basename(file) !== '404.html') {
@@ -77,7 +102,7 @@ function createServer({ dist, noindex }) {
         res.end();
         return;
       }
-      send(res, 200, typeOf(file), data);
+      respond();
     };
     if (urlPath.endsWith('/')) urlPath += 'index.html';
     if (!path.extname(urlPath)) urlPath += '/index.html';
@@ -95,9 +120,19 @@ function createServer({ dist, noindex }) {
       return;
     }
 
+    if (typeOf(filePath) === 'video/mp4') {
+      fs.stat(filePath, (err, stat) => {
+        if (err || !stat.isFile()) return notFound();
+        sendFile(filePath, () => {
+          if (noindex) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+          sendVideo(req, res, filePath, stat.size);
+        });
+      });
+      return;
+    }
     fs.readFile(filePath, (err, data) => {
       if (!err) {
-        sendFile(filePath, data);
+        sendFile(filePath, () => send(res, 200, typeOf(filePath), data));
         return;
       }
       // /about/index.html が無ければ /about.html を探す。/ のときは <root>.html になり外に出るので探さない
@@ -108,7 +143,7 @@ function createServer({ dist, noindex }) {
       }
       fs.readFile(alt, (err2, data2) => {
         if (!err2) {
-          sendFile(alt, data2);
+          sendFile(alt, () => send(res, 200, typeOf(alt), data2));
           return;
         }
         notFound();

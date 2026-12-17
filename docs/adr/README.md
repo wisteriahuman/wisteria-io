@@ -21,9 +21,9 @@
 | [ADR-017](./adr-017-build-notes-from-git.md) | 「この部分の作り」の PR は、ビルド時に git の履歴から拾う | 採用 |
 | [ADR-018](./adr-018-rss.md) | 記事の RSS を /rss.xml で配る | 採用 |
 | [ADR-019](./adr-019-search-and-ai.md) | 本人の情報を画面・構造化データ・AI 向けの案内で共有する | 採用 |
-
 | [ADR-020](./adr-020-canonical-redirects.md) | 公開ページの URL をリンクと301転送で統一する | 採用 |
-
 | [ADR-021](./adr-021-profile-evidence.md) | 本人の実績を公開元の報告と対応付ける | 採用 |
+| [ADR-022](./adr-022-blog-media.md) | 記事の動画を同じサイトから配信し、再生位置の変更に対応する | 採用 |
+| [ADR-023](./adr-023-blog-toc.md) | ブログの見出しから追従目次を自動で作る | 採用 |
 
 新しい ADR は [TEMPLATE.md](./TEMPLATE.md) をコピーして作り、この表に追加する。

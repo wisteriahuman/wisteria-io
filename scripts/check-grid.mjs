@@ -1,4 +1,5 @@
 // 文字が罫線に乗っているか（ADR-016）。dist を配り、本文の要素の上端と高さが罫線の間隔の倍数かを測る
+import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +19,60 @@ const pages = ['/', '/blog/', ...posts];
 const widths = [320, 390, 768, 1280];
 // ブラウザの標準の文字サイズを大きくした人（20px）でも、罫線と文字が一緒に大きくなるか
 const rootSizes = [16, 20];
+
+// 全記事の見出しと目次を突き合わせ、長い記事で実際に途中の章を選ぶ。
+async function checkToc(page, path, width) {
+  const nav = page.locator('nav[aria-label="この記事の目次"]');
+  const headings = page.locator('.blog-content :is(h2, h3)');
+  if ((await page.locator('.blog-content h2').count()) < 3) {
+    assert.equal(await nav.count(), 0, '目次が不要なページに目次がある');
+    return;
+  }
+  assert.equal(await nav.count(), 1, '記事に目次がない、または重複している');
+  const links = nav.locator('a');
+  const ids = await headings.evaluateAll((nodes) => nodes.map((el) => el.id));
+  const targets = await links.evaluateAll((nodes) =>
+    nodes.map((a) => (a.getAttribute('href')?.startsWith('#') ? decodeURIComponent(a.hash.slice(1)) : null)),
+  );
+  assert.deepEqual(targets, ids, '目次のリンク先や順番が見出しと一致しない');
+
+  const mobile = width < 1088;
+  const toggle = nav.locator('button[aria-expanded]');
+  assert.equal(await toggle.isVisible(), mobile, '目次の開閉ボタンの表示が違う');
+  assert.equal(await links.first().isVisible(), !mobile, '目次の初期表示が違う');
+  if (path !== '/blog/neovim-intro-part3/') return;
+
+  if (mobile) {
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    assert.ok(await links.first().isHidden(), 'Esc で目次が閉じない');
+    await toggle.click();
+  }
+  const index = Math.floor(ids.length / 2);
+  await links.nth(index).click({ timeout: 3000 });
+  // 滑らかなスクロールの時間は距離で変わる。固定時間を置かず、現在位置と見出しの両方を待つ。
+  await page.waitForFunction(
+    (id) => {
+      const target = document.querySelector('.blog-content :target');
+      const current = document.querySelectorAll('nav a[aria-current="location"]');
+      if (target?.id !== id || current.length !== 1 || current[0].hash !== location.hash) return false;
+      const top = target.getBoundingClientRect().top;
+      return top >= 0 && top < innerHeight / 4;
+    },
+    ids[index],
+    { timeout: 5000 },
+  );
+  const box = await nav.boundingBox();
+  assert.ok(box && box.y >= 0 && box.y < page.viewportSize().height, '目次が追従していない');
+  if (mobile) {
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false', '選択後に目次が閉じない');
+    assert.ok((await headings.nth(index).boundingBox()).y >= box.y + box.height, '目次が見出しに重なっている');
+  } else {
+    const sheet = await page.locator('.page-plain').boundingBox();
+    assert.ok(box.x >= sheet.x + sheet.width - TOLERANCE, '目次が本文の右側にない');
+  }
+}
 
 const server = createServer({ dist, noindex: false });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -61,9 +116,9 @@ try {
               return Math.min(r, line - r);
             };
             const bad = [];
-            // 図やコードの中は数えない。日付欄（.margin-note）は PC では本文と同じ行に並ぶので数える
+            // 台紙上の目次、図やコードの中は数えない。日付欄（.margin-note）は PC では本文と同じ行に並ぶので数える
             const targets = [...document.querySelectorAll('main :is(p, li, h1, h2, h3, dt, dd, tr)')].filter(
-              (el) => !el.closest('pre, figure, svg') && el.getClientRects().length > 0,
+              (el) => !el.closest('pre, figure, svg, .blog-toc') && el.getClientRects().length > 0,
             );
             // 罫線は紙（.page）ごとに、紙の上端から引く
             for (const el of targets) {
@@ -114,6 +169,9 @@ try {
         for (const t of result.smallTaps) failures.push(`${label}: ナビの押せる高さが 44px 未満 ${t}`);
         for (const b of result.bad.slice(0, 3)) failures.push(`${label}: 罫線からずれている ${b}`);
         if (result.bad.length > 3) failures.push(`${label}: ほか ${result.bad.length - 3} 件`);
+        if (!open && rootSize === 16 && (width === 390 || width === 1280)) {
+          await checkToc(page, path, width).catch((error) => failures.push(`${label}: ${error.message}`));
+        }
       }
       await page.close();
     }
