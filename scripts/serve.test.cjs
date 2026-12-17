@@ -19,6 +19,7 @@ before(() => {
   fs.writeFileSync(path.join(dist, 'blog', 'index.html'), '<p>blog</p>');
   fs.writeFileSync(path.join(dist, 'robots.txt'), 'User-agent: *\nAllow: /\n');
   fs.writeFileSync(path.join(dist, '404.html'), '<p>404</p>');
+  fs.writeFileSync(path.join(dist, 'pv.mp4'), '0123456789');
   // dist と同じ文字で始まる隣のディレクトリ（外に出られてはいけない）
   fs.mkdirSync(path.join(root, 'dist-secret'));
   fs.writeFileSync(path.join(root, 'dist-secret', 'index.html'), 'secret');
@@ -83,6 +84,40 @@ test('staging: robots.txt はすべて拒否する', async () => {
   const res = await get('/robots.txt');
   assert.equal(res.status, 200);
   assert.equal(await res.text(), 'User-agent: *\nDisallow: /\n');
+});
+
+test('動画は再生位置に応じた範囲と全体の長さを返す', async () => {
+  const get = await start(true);
+  for (const [range, contentRange, body] of [
+    ['bytes=0-1', 'bytes 0-1/10', '01'],
+    ['bytes=3-6', 'bytes 3-6/10', '3456'],
+    ['bytes=8-', 'bytes 8-9/10', '89'],
+    ['bytes=-3', 'bytes 7-9/10', '789'],
+    ['bytes=9-20', 'bytes 9-9/10', '9'],
+  ]) {
+    const res = await get('/pv.mp4?v=1', { headers: { Range: range } });
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get('content-type'), 'video/mp4');
+    assert.equal(res.headers.get('content-range'), contentRange);
+    assert.equal(res.headers.get('content-length'), String(body.length));
+    assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(await res.text(), body);
+  }
+});
+
+test('動画の全体取得・HEAD・範囲外の要求を区別する', async () => {
+  const get = await start(false);
+  const res = await get('/pv.mp4');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('accept-ranges'), 'bytes');
+  assert.equal(await res.text(), '0123456789');
+  const head = await get('/pv.mp4', { method: 'HEAD' });
+  assert.equal(head.headers.get('content-length'), '10');
+  assert.equal(await head.text(), '');
+  const outside = await get('/pv.mp4', { headers: { Range: 'bytes=10-' } });
+  assert.equal(outside.status, 416);
+  assert.equal(outside.headers.get('content-range'), 'bytes */10');
+  assert.equal((await get('/missing.mp4')).status, 404);
 });
 
 test('無いページは 404.html を 404 で返す', async () => {
